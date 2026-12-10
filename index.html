@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DCA 定投計算機</title>
+<meta name="claude:search" content="定期定額（DCA）回測計算機：匯入 TradingView 匯出的收盤價 CSV，比較每天、每週、每月定投與單筆投入的投入金額、市值、報酬率、年化報酬與最大帳面虧損。可設定手續費、最低手續費、整股或零股單位，並看到資產曲線與每筆扣款明細。像報紙財經版的圖表加上一台試算機。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&family=Noto+Sans+TC:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 財經版圖表部，冷靜、精確、結論先講
+   IDEA: 報紙財經版的「如果你當初每月存」試算框
+   PICTURE: 大字結果＋三種頻率的資產曲線
+   COLOUR/TYPE: 淡粉底、墨黑、藍綠主色、酒紅對比；Libre Franklin + Noto Sans TC
+   LAYOUT: 左設定右結果，下方比較表、曲線、明細 */
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--ink:light-dark(#1a1817,#f3e8e2);--soft:light-dark(#6b5a55,#b9a69f);--line:light-dark(#e9c3b8,#3e302b);--card:light-dark(#fff3ef,#261c18);--teal:light-dark(#0d7680,#4fb3bd);--claret:light-dark(#990f3d,#e0607e);--gold:light-dark(#b8780a,#e2b04a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin","Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3.5vw,48px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1,h2{font-weight:900;line-height:1.1;text-wrap:balance;margin:0}
+h2{font-size:22px;margin-bottom:12px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.pos{color:var(--teal)}.neg{color:var(--claret)}
+button,input,select{font:inherit;font-size:16px;color:var(--ink)}
+:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+.fig{position:relative;min-height:340px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+pre,.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header.band{padding-bottom:8px}
+header h1{font-size:clamp(32px,5vw,48px)}
+header p{margin:8px 0 0;color:var(--soft);max-width:68ch}
+.main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:28px;align-items:start}
+@media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:14px;text-align:center;cursor:pointer}
+.drop.over{border-color:var(--teal)}
+.drop b{display:block}
+.src{margin:10px 0 0;font-size:14px;color:var(--soft)}
+.src strong{color:var(--ink)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
+label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--soft)}
+input,select{min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);width:100%}
+.full{grid-column:1/-1}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tabs button{flex:1;min-height:44px;border:1px solid var(--line);background:transparent;border-radius:999px;cursor:pointer;font-weight:600}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.flabel{font-size:14px;color:var(--soft);margin-bottom:4px}
+.hint{margin:-4px 0 0;font-size:13px;color:var(--soft)}
+[hidden]{display:none!important}
+.result .big{font-size:clamp(40px,7vw,68px);font-weight:900;line-height:1;margin:14px 0 6px}
+.result .pl{font-size:22px;font-weight:800}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:20px;border-top:1px solid var(--line);padding-top:14px}
+.kpis div{font-size:13px;color:var(--soft)}
+.kpis b{display:block;font-size:19px;color:var(--ink)}
+@media(max-width:480px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.verdict{margin-top:16px;padding:12px 14px;border-left:4px solid var(--teal);background:var(--bg);border-radius:0 10px 10px 0}
+.warn{margin-top:10px;font-size:14px;color:var(--claret)}
+</style>
+<header class="band">
+  <h1>DCA 定投計算機</h1>
+  <p>選一個台股、美股或加密貨幣，比較每天、每週、每月定投，跟同一筆錢在第一天全部買進差多少。價格每天自動更新。</p>
+</header>
+
+<section class="band main" style="padding-top:12px">
+  <div class="panel">
+    <label>投資標的<select id="sym"><option>載入中…</option></select></label>
+    <div id="csvBox" hidden style="margin-top:12px">
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="匯入 CSV">
+        <b>匯入 CSV</b>
+        <span style="font-size:14px;color:var(--soft)">點這裡選檔，或把檔案拖進來（TradingView 匯出或抓價工具產生的都可以）</span>
+        <input type="file" id="file" accept=".csv,text/csv" hidden>
+      </div>
+    </div>
+    <p class="src" id="src"></p>
+    <div class="grid2">
+      <div class="full"><div class="flabel">定投頻率</div>
+        <div class="tabs" role="group" aria-label="定投頻率"><button data-f="daily">每天</button><button data-f="weekly">每週</button><button data-f="monthly">每月</button></div></div>
+      <label class="full" id="wdayBox">每週扣款日<select id="wday"><option value="1">星期一</option><option value="2">星期二</option><option value="3">星期三</option><option value="4">星期四</option><option value="5">星期五</option><option value="6">星期六</option><option value="0">星期日</option></select></label>
+      <label class="full" id="mdayBox">每月扣款日（1–31，遇假日順延）<input type="number" id="mday" min="1" max="31" value="6"></label>
+      <p class="full hint" id="dailyNote">每個交易日用當天收盤價買進。</p>
+      <label>起始日<input type="date" id="start"></label>
+      <label>結束日<input type="date" id="end"></label>
+      <label>金額基準<select id="basis"><option value="budget">每月預算</option><option value="each">每次金額</option></select></label>
+      <label><span id="amtLabel">每月預算</span><input type="number" id="amt" min="1" step="100" value="10000" inputmode="decimal"></label>
+      <p class="full hint" id="amtHint"></p>
+      <label>手續費 %<input type="number" id="fee" min="0" step="0.01" value="0.1425" inputmode="decimal"></label>
+      <label>最低手續費<input type="number" id="minfee" min="0" step="1" value="1" inputmode="decimal"></label>
+      <label class="full">最小買進單位<select id="lot"><option value="0">不限（可買小數）</option><option value="1">1 股（零股）</option><option value="1000">1000 股（整張）</option></select></label>
+    </div>
+  </div>
+
+  <div class="panel result">
+    <div id="rFreq" style="font-weight:800;font-size:18px">—</div>
+    <div class="big num" id="rValue">—</div>
+    <div style="color:var(--soft);font-size:14px">期末市值（含未買進的零錢）</div>
+    <div class="pl num" id="rPL" style="margin-top:8px">—</div>
+    <div class="kpis" id="kpis"></div>
+    <div class="verdict" id="verdict"></div>
+    <div class="warn" id="warn"></div>
+  </div>
+</section>
+
+<style>
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{padding:10px 8px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{font-size:13px;color:var(--soft);font-weight:600}
+tr.sel td{background:var(--card);font-weight:700}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft)}.stack td:empty{display:none}}
+</style>
+<section class="band">
+  <h2>四種做法並排</h2>
+  <table class="stack" id="cmp"><thead><tr><th>做法</th><th>扣款次數</th><th>累計投入</th><th>期末市值</th><th>損益</th><th>報酬率</th><th>年化(XIRR)</th><th>平均成本</th><th>最大帳面虧損</th></tr></thead><tbody></tbody></table>
+  <p style="font-size:13px;color:var(--soft)">單筆投入＝把「每月」做法的累計投入金額，在起始日一次買進。市值未扣賣出手續費與證交稅。</p>
+</section>
+
+<style>
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:14px;margin-bottom:8px}
+.legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px}
+</style>
+<section class="band">
+  <h2>資產曲線</h2>
+  <div class="legend"><span><i style="background:var(--teal)"></i>每天</span><span><i style="background:var(--gold)"></i>每週</span><span><i style="background:var(--claret)"></i>每月</span><span><i style="background:var(--soft)"></i>累計投入（目前頻率）</span></div>
+  <div class="fig"><svg id="chart" role="img" aria-label="三種定投頻率的市值走勢"></svg></div>
+</section>
+
+<style>
+.logbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.btn{min-height:44px;padding:8px 16px;border:1px solid var(--ink);background:transparent;border-radius:999px;cursor:pointer;font-weight:600}
+.logwrap{max-height:460px;overflow:auto;margin-top:10px}
+</style>
+<section class="band">
+  <div class="logbar"><h2 style="margin:0" id="logTitle">扣款明細</h2><button class="btn" id="copy">複製明細 CSV</button></div>
+  <div class="logwrap"><table class="stack" id="log"><thead><tr><th>日期</th><th>收盤價</th><th>投入</th><th>買進數量</th><th>手續費</th><th>累計數量</th><th>平均成本</th><th>當日市值</th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<style>
+.how ol{padding-left:1.3em;max-width:70ch}.how li{margin:6px 0}
+.how code{background:var(--card);padding:1px 5px;border-radius:5px}
+</style>
+<section class="band how">
+  <h2>怎麼拿資料</h2>
+  <div class="panel" style="max-width:760px;margin-bottom:18px">
+    <b>選單沒有的標的：下載抓價工具</b>
+    <p style="margin:6px 0 12px">從 Yahoo 免費抓台股、美股、加密貨幣的日線還原股價，存成 CSV 再拖進上面的框。需要先安裝 <a href="https://www.python.org/downloads/">Python</a>（安裝時勾選 Add python.exe to PATH）。Windows 解壓縮後雙擊 <code>run_fetch.bat</code>，輸入像 <code>0050 AAPL BTC</code> 的代號；Mac 請看壓縮檔裡的 README。</p>
+    <button class="btn" id="dlKit">下載抓價工具（zip，4 KB）</button> <span id="dlMsg" style="font-size:14px;color:var(--soft)"></span>
+  </div>
+  <p style="max-width:70ch">已經有 TradingView 付費方案的話，也可以這樣匯出：</p>
+  <ol>
+    <li>打開商品圖表（例如 <code>TWSE:0050</code>、<code>BINANCE:BTCUSDT</code>），週期選<b>日線 1D</b>。每天定投一定要用日線。</li>
+    <li>往左拖動圖表，把要回測的歷史全部載入；只會匯出圖上已經載入的K棒。</li>
+    <li>圖表左上角選單 →「匯出圖表資料」→ 時間格式選 UNIX 或 ISO 都可以 → 匯出。這個功能需要 TradingView 付費方案。</li>
+    <li>把 CSV 拖進上面的框。程式會讀 <code>time</code> 和 <code>close</code> 欄，其他欄位忽略。</li>
+  </ol>
+  <p style="font-size:14px;color:var(--soft)">扣款日不是交易日時，用下一個交易日的收盤價買。買不滿一個單位的錢留到下一次。年化報酬用 XIRR，以實際每筆扣款日期計算。這只是歷史回測，不代表未來報酬，也不是投資建議。</p>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fm=(n,d=0)=>isFinite(n)?n.toLocaleString('zh-TW',{minimumFractionDigits:d,maximumFractionDigits:d}):'—';
+const pct=n=>isFinite(n)?(n>=0?'+':'')+(n*100).toFixed(2)+'%':'—';
+const sgn=n=>(n>=0?'+':'')+fm(n);
+const FN={daily:'每天',weekly:'每週',monthly:'每月',lump:'單筆投入'};
+const toD=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(Date.UTC(y,m-1,d))};
+const iso=d=>d.toISOString().slice(0,10);
+let bars=[],srcName='',freq='daily',last=null,cur='TWD';
+
+function parse(text){
+  const lines=text.trim().split(/\r?\n/);
+  const h=lines[0].split(',').map(x=>x.trim().replace(/^"|"$/g,'').toLowerCase());
+  const ti=h.findIndex(x=>x==='time'||x==='date'||x==='datetime');
+  const ci=h.findIndex(x=>x==='close'||x==='adj close');
+  if(ti<0||ci<0)throw new Error('找不到 time 或 close 欄位，請確認是 TradingView 匯出的 CSV');
+  const m=new Map();
+  for(let i=1;i<lines.length;i++){
+    const c=lines[i].split(',').map(x=>x.trim().replace(/^"|"$/g,''));
+    const close=parseFloat(c[ci]);if(!(close>0))continue;
+    let t=c[ti],d;
+    if(/^\d+(\.\d+)?$/.test(t)){let n=+t;if(n>1e11)n/=1000;d=iso(new Date(n*1000))}
+    else{d=t.slice(0,10).replace(/\//g,'-');if(!/^\d{4}-\d{2}-\d{2}$/.test(d))continue}
+    m.set(d,close);
+  }
+  const out=[...m].map(([d,c])=>({d,c})).sort((a,b)=>a.d<b.d?-1:1);
+  if(out.length<2)throw new Error('有效資料少於 2 筆');
+  return out;
+}
+
+function load(data,name,isCsv,note){
+  bars=data;srcName=name;
+  $('start').value=bars[0].d;$('end').value=bars[bars.length-1].d;
+  $('src').innerHTML=`資料：<strong>${esc(name)}</strong>，${bars.length} 筆，${esc(bars[0].d)} 至 ${esc(bars[bars.length-1].d)}${note?'<br>'+esc(note):''}`;
+  if(isCsv){try{localStorage.setItem('dca-data',JSON.stringify({name,bars}))}catch(e){}}
+  run();
+}
+
+function readFile(f){
+  const rd=new FileReader();
+  rd.onload=()=>{try{cur='';load(parse(rd.result),f.name.replace(/\.csv$/i,''),true,'自己匯入的 CSV，請確認是否為還原股價')}catch(e){$('src').textContent='匯入失敗：'+e.message}};
+  rd.readAsText(f);
+}
+
+function buy(cash,price,cfg){
+  const r=cfg.fee/100;
+  if(cfg.lot===0){const fee=Math.max(cash*r/(1+r),cfg.minfee);if(cash<=fee)return null;return{u:(cash-fee)/price,cost:cash-fee,fee}}
+  let n=Math.floor(cash/(price*(1+r))/cfg.lot)*cfg.lot;
+  while(n>0&&n*price+Math.max(n*price*r,cfg.minfee)>cash)n-=cfg.lot;
+  if(n<=0)return null;const cost=n*price;return{u:n,cost,fee:Math.max(cost*r,cfg.minfee)};
+}
+
+function schedule(f,rng,cfg){
+  const plan=new Map();const add=(i,a)=>plan.set(i,(plan.get(i)||0)+a);
+  const firstOnOrAfter=ds=>{for(let k=0;k<rng.length;k++)if(rng[k].d>=ds)return k;return -1};
+  if(f==='daily'){
+    const cnt={};rng.forEach(b=>cnt[b.d.slice(0,7)]=(cnt[b.d.slice(0,7)]||0)+1);
+    rng.forEach((b,k)=>add(k,cfg.basis==='budget'?cfg.amt/cnt[b.d.slice(0,7)]:cfg.amt));
+  }else if(f==='weekly'){
+    const a=cfg.basis==='budget'?cfg.amt*12/52:cfg.amt;
+    const d=toD(rng[0].d);while(d.getUTCDay()!==cfg.wday)d.setUTCDate(d.getUTCDate()+1);
+    const end=rng[rng.length-1].d;
+    for(;iso(d)<=end;d.setUTCDate(d.getUTCDate()+7)){const k=firstOnOrAfter(iso(d));if(k>=0)add(k,a)}
+  }else{
+    const s=toD(rng[0].d),end=rng[rng.length-1].d;
+    for(let y=s.getUTCFullYear(),m=s.getUTCMonth();;m++){
+      const dim=new Date(Date.UTC(y,m+1,0)).getUTCDate();
+      const t=iso(new Date(Date.UTC(y,m,Math.min(cfg.mday,dim))));
+      if(t>end)break;if(t<rng[0].d)continue;
+      const k=firstOnOrAfter(t);if(k>=0)add(k,cfg.amt);
+    }
+  }
+  return plan;
+}
+
+function sim(plan,rng,cfg){
+  let cash=0,units=0,inv=0,spent=0,fees=0,minPL=0,minPct=0;const log=[],val=[],invS=[],flows=[];
+  rng.forEach((b,k)=>{
+    const a=plan.get(k);
+    if(a){inv+=a;cash+=a;flows.push([b.d,-a]);
+      const t=buy(cash,b.c,cfg);let u=0,fee=0;
+      if(t){units+=t.u;cash-=t.cost+t.fee;spent+=t.cost+t.fee;fees+=t.fee;u=t.u;fee=t.fee}
+      log.push({d:b.d,c:b.c,a,u,fee,units,avg:units?spent/units:NaN,v:units*b.c+cash});
+    }
+    const v=units*b.c+cash;val.push(v);invS.push(inv);
+    if(v-inv<minPL){minPL=v-inv;minPct=inv?minPL/inv:0}
+  });
+  const end=val[val.length-1];flows.push([rng[rng.length-1].d,end]);
+  return{n:log.length,inv,end,pl:end-inv,ret:inv?(end-inv)/inv:NaN,irr:xirr(flows),avg:units?spent/units:NaN,minPL,minPct,log,val,invS,fees};
+}
+
+function xirr(fl){
+  if(fl.length<2)return NaN;const t0=toD(fl[0][0]);
+  const ts=fl.map(([d,c])=>[(toD(d)-t0)/864e5/365,c]);
+  if(ts[ts.length-1][0]<0.08)return NaN;
+  const f=r=>ts.reduce((s,[t,c])=>s+c/Math.pow(1+r,t),0);
+  let lo=-0.99,hi=10;if(f(lo)*f(hi)>0)return NaN;
+  for(let i=0;i<100;i++){const m=(lo+hi)/2;(f(lo)*f(m)<=0)?hi=m:lo=m}
+  return(lo+hi)/2;
+}
+
+function cfgNow(){
+  return{basis:$('basis').value,amt:+$('amt').value||0,wday:+$('wday').value,mday:Math.min(31,Math.max(1,+$('mday').value||1)),fee:+$('fee').value||0,minfee:+$('minfee').value||0,lot:+$('lot').value};
+}
+
+function run(){
+  const cfg=cfgNow();
+  if(!bars.length)return;
+  const cu=cur?'（'+cur+'）':'';
+  $('amtLabel').textContent=(cfg.basis==='budget'?'每月預算':FN[freq]+'扣款金額')+cu;
+  $('wdayBox').hidden=freq!=='weekly';$('mdayBox').hidden=freq!=='monthly';$('dailyNote').hidden=freq!=='daily';
+  $('amtHint').textContent=cfg.basis!=='budget'?'':freq==='weekly'?`每週扣 ${fm(cfg.amt*12/52)}（月預算 × 12 ÷ 52）`:freq==='daily'?`平均分到當月每個交易日，約每天 ${fm(cfg.amt*((toD(bars[bars.length-1].d)-toD(bars[0].d))/864e5/30.44)/bars.length)}`:'每月扣一次';
+  try{localStorage.setItem('dca-cfg',JSON.stringify({...cfg,start:$('start').value,end:$('end').value,freq,sym:$('sym').value}))}catch(e){}
+  const rng=bars.filter(b=>b.d>=$('start').value&&b.d<=$('end').value);
+  const warn=[];
+  if(rng.length<2){$('warn').textContent='這段期間資料不足。';return}
+  const gaps=rng.slice(1).map((b,i)=>(toD(b.d)-toD(rng[i].d))/864e5).sort((a,b)=>a-b);
+  if(gaps[gaps.length>>1]>3)warn.push('這份資料不是日線，「每天」會變成每根K棒買一次。請在 TradingView 用 1D 週期匯出。');
+  const R={};['daily','weekly','monthly'].forEach(f=>R[f]=sim(schedule(f,rng,cfg),rng,cfg));
+  const lumpPlan=new Map([[0,R.monthly.inv]]);R.lump=sim(lumpPlan,rng,cfg);
+  last={R,rng,cfg};
+  const s=R[freq];
+  $('rFreq').textContent=`${FN[freq]}定投 · ${srcName}`;
+  $('rValue').textContent=fm(s.end);
+  $('rPL').innerHTML=`<span class="${s.pl>=0?'pos':'neg'}">${sgn(s.pl)}（${pct(s.ret)}）</span>`;
+  $('kpis').innerHTML=[['累計投入',fm(s.inv)],['年化報酬',pct(s.irr)],['平均成本',fm(s.avg,2)],['扣款次數',fm(s.n)],['手續費合計',fm(s.fees)],['最大帳面虧損',`<span class="neg">${fm(s.minPL)}</span>`]].map(([k,v])=>`<div>${k}<b class="num">${v}</b></div>`).join('');
+  const fs=['daily','weekly','monthly'],best=fs.reduce((a,b)=>R[a].ret>=R[b].ret?a:b),worst=fs.reduce((a,b)=>R[a].ret<=R[b].ret?a:b);
+  const gap=(R[best].ret-R[worst].ret)*100;
+  let v=cfg.basis==='budget'?`同樣每月預算下，${FN[best]}最好、${FN[worst]}最差，報酬率只差 ${gap.toFixed(2)} 個百分點。`:`各頻率每次金額相同，投入總額不同，請看報酬率與年化，不要直接比市值。`;
+  v+=R.lump.ret>R.monthly.ret?` 同樣的錢第一天一次買進，報酬率 ${pct(R.lump.ret)}，比定投高。`:` 第一天一次買進的報酬率 ${pct(R.lump.ret)}，比每月定投低。`;
+  if(cfg.lot>0&&R.daily.n&&R.daily.log.filter(x=>x.u===0).length>R.daily.n*0.3)warn.push('每天的金額太小，很多天買不到一個單位，錢會累積到之後才買。');
+  $('verdict').textContent=v;$('warn').textContent=warn.join(' ');
+  $('cmp').querySelector('tbody').innerHTML=['daily','weekly','monthly','lump'].map(f=>{const x=R[f];return`<tr class="${f===freq?'sel':''}"><td>${FN[f]}</td><td class="num">${fm(x.n)}</td><td class="num">${fm(x.inv)}</td><td class="num">${fm(x.end)}</td><td class="num ${x.pl>=0?'pos':'neg'}">${sgn(x.pl)}</td><td class="num">${pct(x.ret)}</td><td class="num">${pct(x.irr)}</td><td class="num">${fm(x.avg,2)}</td><td class="num neg">${fm(x.minPL)}（${pct(x.minPct)}）</td></tr>`}).join('');
+  $('logTitle').textContent=`扣款明細（${FN[freq]}，${s.n} 筆）`;
+  $('log').querySelector('tbody').innerHTML=s.log.slice().reverse().map(x=>`<tr><td class="num">${esc(x.d)}</td><td class="num">${fm(x.c,2)}</td><td class="num">${fm(x.a)}</td><td class="num">${fm(x.u,cfg.lot?0:4)}</td><td class="num">${fm(x.fee)}</td><td class="num">${fm(x.units,cfg.lot?0:4)}</td><td class="num">${fm(x.avg,2)}</td><td class="num">${fm(x.v)}</td></tr>`).join('');
+  document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===freq));
+  draw();
+}
+
+const svg=$('chart');
+function draw(){
+  if(!last)return;const{R,rng}=last;const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;
+  const small=W<520,pl=small?8:64,pr=12,pt=10,pb=small?10:28;
+  const series=[[R.daily.val,'var(--teal)'],[R.weekly.val,'var(--gold)'],[R.monthly.val,'var(--claret)']];
+  const inv=R[freq].invS;
+  const max=Math.max(...series.flatMap(s=>s[0]),...inv)*1.04||1;
+  const n=rng.length,x=i=>pl+(W-pl-pr)*i/(n-1),y=v=>pt+(H-pt-pb)*(1-v/max);
+  const path=a=>{const st=Math.max(1,Math.floor(n/W));let d='';for(let i=0;i<n;i+=st)d+=(d?'L':'M')+x(i).toFixed(1)+','+y(a[i]).toFixed(1);return d+'L'+x(n-1).toFixed(1)+','+y(a[n-1]).toFixed(1)};
+  let g='';
+  if(!small){for(let k=0;k<=4;k++){const v=max*k/4,yy=y(v);g+=`<line x1="${pl}" x2="${W-pr}" y1="${yy}" y2="${yy}" stroke="var(--line)"/><text x="${pl-8}" y="${yy+4}" text-anchor="end" font-size="12" fill="var(--soft)">${fm(v)}</text>`}
+    [0,Math.floor(n/2),n-1].forEach((i,j)=>g+=`<text x="${x(i)}" y="${H-8}" text-anchor="${['start','middle','end'][j]}" font-size="12" fill="var(--soft)">${esc(rng[i].d)}</text>`)}
+  g+=`<path d="${path(inv)}" fill="none" stroke="var(--soft)" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  series.forEach(([a,c])=>g+=`<path d="${path(a)}" fill="none" stroke="${c}" stroke-width="2"/>`);
+  svg.innerHTML=g;
+}
+const ro=new ResizeObserver(draw);ro.observe(svg);
+
+$('copy').addEventListener('click',async()=>{
+  if(!last)return;const s=last.R[freq];
+  const csv=['date,close,invest,units_bought,fee,total_units,avg_cost,value',...s.log.map(x=>[x.d,x.c,x.a.toFixed(2),x.u,x.fee.toFixed(2),x.units,x.avg.toFixed(4),x.v.toFixed(2)].join(','))].join('\n');
+  try{await navigator.clipboard.writeText(csv);$('copy').textContent='已複製'}catch(e){$('copy').textContent='無法複製'}
+  setTimeout(()=>$('copy').textContent='複製明細 CSV',1600);
+});
+const drop=$('drop'),file=$('file');
+drop.addEventListener('click',()=>file.click());
+drop.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();file.click()}});
+file.addEventListener('change',()=>file.files[0]&&readFile(file.files[0]));
+drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('over')});
+drop.addEventListener('dragleave',()=>drop.classList.remove('over'));
+drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('over');const f=e.dataTransfer.files[0];if(f)readFile(f)});
+document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{freq=b.dataset.f;run()}));
+['start','end','basis','amt','wday','mday','fee','minfee','lot'].forEach(id=>$(id).addEventListener('input',run));
+
+let saved=null,cfg=null;
+try{saved=JSON.parse(localStorage.getItem('dca-data'));cfg=JSON.parse(localStorage.getItem('dca-cfg'))}catch(e){}
+if(cfg){['basis','amt','wday','mday','fee','minfee','lot'].forEach(k=>{if(cfg[k]!=null)$(k).value=cfg[k]});if(cfg.freq)freq=cfg.freq}
+let IDX=null;const MK={tw:{lot:'1',fee:0.1425,minfee:1,amt:10000},us:{lot:'0',fee:0,minfee:0,amt:300},crypto:{lot:'0',fee:0.1,minfee:0,amt:300}};
+const GN={tw:'台股',us:'美股',crypto:'加密貨幣（美元計價）'};
+async function pick(id,first){
+  const sel=$('sym');
+  if(id==='csv'){
+    $('csvBox').hidden=false;cur='';
+    if(saved&&saved.bars&&saved.bars.length>1)load(saved.bars,saved.name,true,'自己匯入的 CSV');
+    else{bars=[];$('src').textContent='請匯入 CSV。'}
+    return;
+  }
+  $('csvBox').hidden=true;
+  const m=IDX.symbols.find(x=>x.id===id)||IDX.symbols[0];
+  $('src').textContent='載入價格中…';
+  try{
+    const r=await fetch('data/'+encodeURIComponent(m.id)+'.json');const j=await r.json();
+    let t=Date.UTC(+j.d0.slice(0,4),+j.d0.slice(5,7)-1,+j.d0.slice(8,10));
+    const data=j.gap.map((g,i)=>{t+=g*864e5;return{d:new Date(t).toISOString().slice(0,10),c:j.c[i]}});
+    const prevCur=cur;cur=j.currency;
+    if(!first){const d=MK[j.market];$('lot').value=d.lot;$('fee').value=d.fee;$('minfee').value=d.minfee;if(prevCur!==cur)$('amt').value=d.amt}
+    load(data,`${j.id} ${j.name}`,false,`${j.market==='crypto'?'':'還原股價（含配息），'}來源 Yahoo Finance，價格更新於 ${IDX.updated}`);
+    if(first&&cfg&&cfg.start&&cfg.sym===id){$('start').value=cfg.start;$('end').value=cfg.end;run()}
+  }catch(e){$('src').textContent='價格載入失敗，請重新整理頁面。'}
+}
+$('sym').addEventListener('change',e=>pick(e.target.value,false));
+(async()=>{
+  try{IDX=await (await fetch('data/index.json')).json()}catch(e){$('src').textContent='無法載入標的清單，請重新整理頁面，或改用 CSV 匯入。';$('sym').innerHTML='<option value="csv">自己匯入 CSV</option>';pick('csv',true);return}
+  const g={};IDX.symbols.forEach(x=>(g[x.market]=g[x.market]||[]).push(x));
+  $('sym').innerHTML=Object.keys(GN).filter(k=>g[k]).map(k=>`<optgroup label="${GN[k]}">${g[k].map(x=>`<option value="${esc(x.id)}">${esc(x.id)} ${esc(x.name)}</option>`).join('')}</optgroup>`).join('')+'<optgroup label="其他"><option value="csv">自己匯入 CSV…</option></optgroup>';
+  const want=cfg&&cfg.sym&&(cfg.sym==='csv'||IDX.symbols.some(x=>x.id===cfg.sym))?cfg.sym:'0050';
+  $('sym').value=want;pick(want,true);
+})();
+}
+</script>
+<script>
+{
+const KIT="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";
+const btn=document.getElementById('dlKit'),msg=document.getElementById('dlMsg');
+let dl=null;
+(async()=>{try{dl=window.claude&&await window.claude.use("downloads")}catch(e){}})();
+btn.addEventListener('click',async()=>{
+  const bin=Uint8Array.from(atob(KIT),c=>c.charCodeAt(0));
+  if(!dl){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([bin],{type:'application/zip'}));a.download='DCA-price-tool.zip';document.body.appendChild(a);a.click();a.remove();msg.textContent='已下載。';return}
+  try{await dl.save({filename:'DCA-price-tool.zip',data:bin});msg.textContent='已下載。'}
+  catch(e){msg.textContent=e&&e.code==='declined'?'已取消下載。':e&&e.code==='host_unavailable'?'這個 App 無法存檔，請用電腦瀏覽器開啟。':'下載失敗，請稍後再試。'}
+});
+}
+</script>
+</body>
+</html>
